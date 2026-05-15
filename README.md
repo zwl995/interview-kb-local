@@ -16,7 +16,7 @@
 ## Windows 快速开始
 
 ```powershell
-git clone https://github.com/lxcz995/interview-kb-local.git
+git clone https://github.com/zwl995/interview-kb-local.git
 cd interview-kb-local
 .\install.bat
 .\start.bat
