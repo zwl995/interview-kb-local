@@ -15,6 +15,15 @@
 
 ## Windows 快速开始
 
+推荐从 GitHub Releases 下载 zip，解压后运行：
+
+```powershell
+.\install.bat
+.\start.bat
+```
+
+如果你想从源码获取：
+
 ```powershell
 git clone https://github.com/zwl995/interview-kb-local.git
 cd interview-kb-local
@@ -28,6 +37,8 @@ cd interview-kb-local
 - Node.js LTS: https://nodejs.org/
 
 安装 Python 时勾选 `Add python.exe to PATH`。
+
+`install.bat` 会安装依赖并尝试创建桌面快捷方式。之后日常使用可以双击桌面的 `Interview KB Local`，也可以在项目目录运行 `start.bat`。
 
 ## 数据位置
 
@@ -73,6 +84,18 @@ cmd /d /c npm run build
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-public-ready.ps1
+```
+
+生成 release zip：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-release.ps1 -Version v0.1.1
+```
+
+生成的文件会放在：
+
+```text
+releases\interview-kb-local-v0.1.1.zip
 ```
 
 ## 分支策略

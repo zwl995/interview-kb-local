@@ -62,4 +62,10 @@ if ($LASTEXITCODE -ne 0) {
 }
 Pop-Location
 
+try {
+  powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\create-shortcut.ps1")
+} catch {
+  Write-Host "Desktop shortcut was not created: $($_.Exception.Message)" -ForegroundColor Yellow
+}
+
 Write-Host "Installation completed." -ForegroundColor Green
