@@ -90,6 +90,7 @@ export interface QAQuery {
   direction_id?: number | null;
   project_id?: number | null;
   tag?: string;
+  difficulty?: string;
 }
 
 export function listQAs(query: QAQuery) {
@@ -104,6 +105,7 @@ function buildQAParams(query: QAQuery) {
   if (query.direction_id) params.set("direction_id", String(query.direction_id));
   if (query.project_id) params.set("project_id", String(query.project_id));
   if (query.tag) params.set("tag", query.tag);
+  if (query.difficulty) params.set("difficulty", query.difficulty);
   return params;
 }
 

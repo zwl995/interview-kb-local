@@ -1,3 +1,4 @@
+import re
 import shutil
 from pathlib import Path
 from sqlite3 import Connection
@@ -39,6 +40,7 @@ IMAGE_EXTENSIONS = {
     "image/webp": ".webp",
     "image/gif": ".gif",
 }
+QA_REFERENCE_PATTERN = re.compile(r"\{\{qa:(\d+)\}\}")
 
 
 def create_app() -> FastAPI:
@@ -131,9 +133,10 @@ def create_app() -> FastAPI:
         direction_id: Optional[int] = None,
         project_id: Optional[int] = None,
         tag: str = "",
+        difficulty: str = "",
         connection: Connection = Depends(iter_connection),
     ):
-        query, params = build_qa_query(search, direction_id, project_id, tag)
+        query, params = build_qa_query(search, direction_id, project_id, tag, difficulty)
         rows = connection.execute(query, params).fetchall()
         return [build_qa(row) for row in rows]
 
@@ -189,9 +192,10 @@ def create_app() -> FastAPI:
         direction_id: Optional[int] = None,
         project_id: Optional[int] = None,
         tag: str = "",
+        difficulty: str = "",
         connection: Connection = Depends(iter_connection),
     ):
-        query, params = build_qa_query(search, direction_id, project_id, tag)
+        query, params = build_qa_query(search, direction_id, project_id, tag, difficulty)
         rows = connection.execute(query, params).fetchall()
         return [build_qa(row) for row in rows]
 
@@ -201,15 +205,19 @@ def create_app() -> FastAPI:
         direction_id: Optional[int] = None,
         project_id: Optional[int] = None,
         tag: str = "",
+        difficulty: str = "",
         connection: Connection = Depends(iter_connection),
     ):
-        query, params = build_qa_query(search, direction_id, project_id, tag)
+        query, params = build_qa_query(search, direction_id, project_id, tag, difficulty)
         rows = connection.execute(query, params).fetchall()
+        reference_rows = connection.execute(QA_SELECT).fetchall()
+        reference_lookup = {row["id"]: build_qa(row) for row in reference_rows}
         parts = ["# 面试问答知识库"]
         for row in rows:
             item = build_qa(row)
             direction = item["direction"]["name"] if item["direction"] else "未分类"
             project = item["project"]["name"] if item["project"] else "未绑定项目"
+            answer, reference_lines = render_answer_references(item["answer"], reference_lookup)
             parts.extend(
                 [
                     "",
@@ -221,9 +229,11 @@ def create_app() -> FastAPI:
                     f"- Difficulty: {item['difficulty']}",
                     f"- Updated: {item['updated_at']}",
                     "",
-                    item["answer"],
+                    answer,
                 ]
             )
+            if reference_lines:
+                parts.extend(["", "### 引用清单", "", *reference_lines])
         return Response("\n".join(parts), media_type="text/markdown; charset=utf-8")
 
     return app
@@ -234,6 +244,7 @@ def build_qa_query(
     direction_id: Optional[int] = None,
     project_id: Optional[int] = None,
     tag: str = "",
+    difficulty: str = "",
 ) -> tuple[str, list[object]]:
     query = QA_SELECT
     clauses: list[str] = []
@@ -251,6 +262,9 @@ def build_qa_query(
     if tag:
         clauses.append("q.tags LIKE ?")
         params.append(f"%{tag.strip()}%")
+    if difficulty:
+        clauses.append("q.difficulty = ?")
+        params.append(difficulty.strip())
     if clauses:
         query += " WHERE " + " AND ".join(clauses)
     query += " ORDER BY q.updated_at DESC, q.id DESC"
@@ -278,6 +292,30 @@ def qa_values(payload: QAPayload) -> tuple[str, str, Optional[int], Optional[int
         payload.tags,
         payload.difficulty,
     )
+
+
+def render_answer_references(answer: str, reference_lookup: dict[int, dict[str, object]]) -> tuple[str, list[str]]:
+    seen_ids: list[int] = []
+
+    def replacement(match: re.Match[str]) -> str:
+        reference_id = int(match.group(1))
+        if reference_id not in seen_ids:
+            seen_ids.append(reference_id)
+
+        reference = reference_lookup.get(reference_id)
+        if reference is None:
+            return f"参考问答已删除 (#{reference_id})"
+        return f"参考问答：{reference['question']} (#{reference_id})"
+
+    rendered_answer = QA_REFERENCE_PATTERN.sub(replacement, answer)
+    reference_lines = []
+    for reference_id in seen_ids:
+        reference = reference_lookup.get(reference_id)
+        if reference is None:
+            reference_lines.append(f"- #{reference_id} 引用问答已删除")
+        else:
+            reference_lines.append(f"- #{reference_id} {reference['question']}")
+    return rendered_answer, reference_lines
 
 
 def ensure_exists(connection: Connection, table: str, item_id: int) -> None:

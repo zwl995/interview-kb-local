@@ -1,4 +1,24 @@
-import { AlertCircle, Box, CheckCircle2, Download, FileJson, FolderPlus, Loader2, Plus, Save, Search, Tag, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Box,
+  CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
+  FileJson,
+  FolderPlus,
+  Loader2,
+  Play,
+  Plus,
+  Save,
+  Search,
+  Tag,
+  Trash2,
+  X
+} from "lucide-react";
+import { marked } from "marked";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createDirection,
@@ -16,7 +36,8 @@ import {
   updateProject,
   updateQA
 } from "./api";
-import { AnswerEditor } from "./AnswerEditor";
+import { AnswerEditor, RichTextEditor } from "./AnswerEditor";
+import { createInterviewItems, type InterviewMode } from "./interviewSession";
 import type { Direction, Project, ProjectPayload, QA, QAPayload } from "./types";
 
 interface SaveFilePickerType {
@@ -65,6 +86,15 @@ const blankProject: ProjectPayload = {
 
 type EditorMode = "qa" | "project" | "direction";
 type ToastTone = "info" | "success" | "error";
+type ProjectRichTextField = Exclude<keyof ProjectPayload, "name" | "tech_stack">;
+
+const projectRichTextFields: Array<{ key: ProjectRichTextField; label: string }> = [
+  { key: "description", label: "项目描述" },
+  { key: "responsibilities", label: "我的职责" },
+  { key: "challenges", label: "难点" },
+  { key: "solutions", label: "解决方案" },
+  { key: "highlights", label: "亮点" }
+];
 
 function inferExportLabel(directionName: string | undefined, projectName: string | undefined, searchText: string, tagFilter: string) {
   if (directionName) return `${directionName}-问答`;
@@ -83,10 +113,47 @@ function sanitizeFileName(name: string) {
   return (cleaned || "导出问答").slice(0, 80);
 }
 
+const directionPillClasses = ["pill-blue", "pill-sky", "pill-cyan", "pill-violet", "pill-rose", "pill-emerald"];
+const tagPillClasses = ["pill-sky", "pill-cyan", "pill-emerald", "pill-amber", "pill-violet", "pill-rose"];
+
+function splitTags(tags: string) {
+  return tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
+function stableHash(value: string) {
+  return [...value].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0);
+}
+
+function getStablePillClass(value: string | null | undefined, classes: string[]) {
+  const normalized = value?.trim();
+  if (!normalized) return "pill-slate";
+  return classes[stableHash(normalized) % classes.length];
+}
+
+function getDirectionPillClass(name?: string | null) {
+  return getStablePillClass(name, directionPillClasses);
+}
+
+function getTagPillClass(tag: string) {
+  return getStablePillClass(tag, tagPillClasses);
+}
+
+function getDifficultyPillClass(difficulty: string) {
+  const normalized = difficulty.trim().toLowerCase();
+  if (normalized === "简单" || normalized === "easy") return "pill-difficulty-easy";
+  if (normalized === "中等" || normalized === "medium") return "pill-difficulty-medium";
+  if (normalized === "困难" || normalized === "hard") return "pill-difficulty-hard";
+  return "pill-difficulty-unknown";
+}
+
 export default function App() {
   const [directions, setDirections] = useState<Direction[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [qas, setQas] = useState<QA[]>([]);
+  const [referenceQAs, setReferenceQAs] = useState<QA[]>([]);
   const [selectedQA, setSelectedQA] = useState<QA | null>(null);
   const [qaDraft, setQaDraft] = useState<QAPayload>(blankQA);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -98,14 +165,22 @@ export default function App() {
   const [activeDirectionId, setActiveDirectionId] = useState<number | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
   const [tagFilter, setTagFilter] = useState("");
+  const [difficultyFilter, setDifficultyFilter] = useState("");
+  const [isInterviewMode, setIsInterviewMode] = useState(false);
+  const [interviewRunMode, setInterviewRunMode] = useState<InterviewMode>("sequence");
+  const [interviewDifficulty, setInterviewDifficulty] = useState("");
+  const [interviewItems, setInterviewItems] = useState<QA[]>([]);
+  const [interviewIndex, setInterviewIndex] = useState(0);
+  const [isInterviewAnswerVisible, setIsInterviewAnswerVisible] = useState(false);
   const exportQuery = useMemo(
     () => ({
       search: searchText,
       direction_id: activeDirectionId,
       project_id: activeProjectId,
-      tag: tagFilter
+      tag: tagFilter,
+      difficulty: difficultyFilter
     }),
-    [activeDirectionId, activeProjectId, searchText, tagFilter]
+    [activeDirectionId, activeProjectId, difficultyFilter, searchText, tagFilter]
   );
   const activeDirection = directions.find((direction) => direction.id === activeDirectionId) ?? null;
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
@@ -139,18 +214,23 @@ export default function App() {
   }, []);
 
   const reloadQAs = useCallback(async () => {
-    const items = await listQAs({
-      search: searchText,
-      direction_id: activeDirectionId,
-      project_id: activeProjectId,
-      tag: tagFilter
-    });
+    const [items, allItems] = await Promise.all([
+      listQAs({
+        search: searchText,
+        direction_id: activeDirectionId,
+        project_id: activeProjectId,
+        tag: tagFilter,
+        difficulty: difficultyFilter
+      }),
+      listQAs({})
+    ]);
     setQas(items);
+    setReferenceQAs(allItems);
     setSelectedQA((current) => {
       if (!current) return items[0] ?? null;
       return items.find((item) => item.id === current.id) ?? items[0] ?? null;
     });
-  }, [activeDirectionId, activeProjectId, searchText, tagFilter]);
+  }, [activeDirectionId, activeProjectId, difficultyFilter, searchText, tagFilter]);
 
   useEffect(() => {
     reloadMeta()
@@ -203,11 +283,7 @@ export default function App() {
   const allTags = useMemo(() => {
     const tags = new Set<string>();
     qas.forEach((qa) => {
-      qa.tags
-        .split(",")
-        .map((tag) => tag.trim())
-        .filter(Boolean)
-        .forEach((tag) => tags.add(tag));
+      splitTags(qa.tags).forEach((tag) => tags.add(tag));
     });
     return [...tags].sort();
   }, [qas]);
@@ -352,6 +428,24 @@ export default function App() {
     setMode("qa");
   }
 
+  function openReferencedQA(referenceId: number) {
+    const referencedQA = referenceQAs.find((qa) => qa.id === referenceId);
+    if (!referencedQA) {
+      notify(`引用问答 #${referenceId} 已不存在`, "error");
+      return;
+    }
+    setSearchText("");
+    setTagFilter("");
+    setDifficultyFilter("");
+    setActiveDirectionId(null);
+    setActiveProjectId(null);
+    setSelectedDirection(null);
+    setSelectedProject(null);
+    setSelectedQA(referencedQA);
+    setMode("qa");
+    notify(`已打开引用问答：${referencedQA.question}`, "success");
+  }
+
   function chooseDirection(direction: Direction | null) {
     setActiveDirectionId(direction?.id ?? null);
     setSelectedDirection(direction);
@@ -362,6 +456,38 @@ export default function App() {
     setActiveProjectId(project?.id ?? null);
     setSelectedProject(project);
     setMode(project ? "project" : "qa");
+  }
+
+  function startInterviewMode() {
+    const items = createInterviewItems(qas, {
+      mode: interviewRunMode,
+      difficulty: interviewDifficulty
+    });
+    if (items.length === 0) {
+      notify("当前筛选条件下没有可用于面试的题目。", "error");
+      return;
+    }
+    setInterviewItems(items);
+    setInterviewIndex(0);
+    setIsInterviewAnswerVisible(false);
+    setIsInterviewMode(true);
+    notify(`面试模式已开始，共 ${items.length} 题。`, "success");
+  }
+
+  function exitInterviewMode() {
+    setIsInterviewMode(false);
+    setIsInterviewAnswerVisible(false);
+    notify("已退出面试模式。");
+  }
+
+  function showPreviousInterviewQuestion() {
+    setInterviewIndex((index) => Math.max(0, index - 1));
+    setIsInterviewAnswerVisible(false);
+  }
+
+  function showNextInterviewQuestion() {
+    setInterviewIndex((index) => Math.min(interviewItems.length - 1, index + 1));
+    setIsInterviewAnswerVisible(false);
   }
 
   return (
@@ -381,6 +507,7 @@ export default function App() {
           <input
             className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm shadow-inner shadow-slate-100 focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
             placeholder="搜索问题、答案、标签"
+            autoComplete="off"
             value={searchText}
             onChange={(event) => setSearchText(event.target.value)}
           />
@@ -388,9 +515,42 @@ export default function App() {
         <input
           className="h-10 w-36 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
           placeholder="标签筛选"
+          autoComplete="off"
           value={tagFilter}
           onChange={(event) => setTagFilter(event.target.value)}
         />
+        <select
+          className="h-10 w-32 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
+          value={difficultyFilter}
+          onChange={(event) => setDifficultyFilter(event.target.value)}
+        >
+          <option value="">全部难度</option>
+          <option value="简单">简单</option>
+          <option value="中等">中等</option>
+          <option value="困难">困难</option>
+        </select>
+        <select
+          className="h-10 w-24 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
+          value={interviewRunMode}
+          onChange={(event) => setInterviewRunMode(event.target.value as InterviewMode)}
+        >
+          <option value="sequence">顺序</option>
+          <option value="random">随机</option>
+        </select>
+        <select
+          className="h-10 w-32 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
+          value={interviewDifficulty}
+          onChange={(event) => setInterviewDifficulty(event.target.value)}
+        >
+          <option value="">面试混合</option>
+          <option value="简单">面试简单</option>
+          <option value="中等">面试中等</option>
+          <option value="困难">面试困难</option>
+        </select>
+        <button className="toolbar-link" onClick={startInterviewMode} type="button">
+          <Play className="h-4 w-4" />
+          面试模式
+        </button>
         <IconButton label="新增问答" onClick={startNewQA}>
           <Plus className="h-4 w-4" />
           <span>新增问答</span>
@@ -405,6 +565,19 @@ export default function App() {
         </button>
       </header>
 
+      {isInterviewMode ? (
+        <InterviewPanel
+          items={interviewItems}
+          currentIndex={interviewIndex}
+          isAnswerVisible={isInterviewAnswerVisible}
+          runMode={interviewRunMode}
+          difficulty={interviewDifficulty}
+          onToggleAnswer={() => setIsInterviewAnswerVisible((isVisible) => !isVisible)}
+          onPrevious={showPreviousInterviewQuestion}
+          onNext={showNextInterviewQuestion}
+          onExit={exitInterviewMode}
+        />
+      ) : (
       <div className="grid h-[calc(100vh-64px)] grid-cols-[240px_330px_minmax(0,1fr)]">
         <aside className="overflow-y-auto border-r border-slate-200/80 bg-gradient-to-b from-slate-50 to-blue-50/45 p-4">
           <SectionTitle title="技术方向" action="新增" onAction={() => {
@@ -470,28 +643,39 @@ export default function App() {
             <button className="compact-button" onClick={reloadQAs}>刷新</button>
           </div>
           <div className="grid gap-2.5 p-4">
-            {qas.map((qa) => (
-              <button
-                key={qa.id}
-                className={`rounded-lg border p-3 text-left shadow-sm transition ${
-                  selectedQA?.id === qa.id
-                    ? "border-blue-500 bg-blue-50/80 shadow-blue-100"
-                    : "border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50 hover:shadow-md"
-                }`}
-                onClick={() => {
-                  setSelectedQA(qa);
-                  setMode("qa");
-                }}
-              >
-                <div className="line-clamp-2 text-sm font-semibold leading-5 text-slate-950">{qa.question}</div>
-                <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
-                  <span className="pill pill-blue">{qa.direction?.name ?? "未分类"}</span>
-                  <span className="pill pill-slate">{qa.project?.name ?? "未绑定项目"}</span>
-                  <span className="pill pill-green">{qa.difficulty}</span>
-                </div>
-                {qa.tags && <div className="mt-2 text-xs font-medium text-blue-700">{qa.tags}</div>}
-              </button>
-            ))}
+            {qas.map((qa) => {
+              const tags = splitTags(qa.tags);
+              return (
+                <button
+                  key={qa.id}
+                  className={`rounded-lg border p-3 text-left shadow-sm transition ${
+                    selectedQA?.id === qa.id
+                      ? "border-blue-500 bg-blue-50/80 shadow-blue-100"
+                      : "border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50 hover:shadow-md"
+                  }`}
+                  onClick={() => {
+                    setSelectedQA(qa);
+                    setMode("qa");
+                  }}
+                >
+                  <div className="line-clamp-2 text-sm font-semibold leading-5 text-slate-950">{qa.question}</div>
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                    <span className={`pill ${getDirectionPillClass(qa.direction?.name)}`}>{qa.direction?.name ?? "未分类"}</span>
+                    <span className="pill pill-slate">{qa.project?.name ?? "未绑定项目"}</span>
+                    <span className={`pill ${getDifficultyPillClass(qa.difficulty)}`}>{qa.difficulty}</span>
+                  </div>
+                  {tags.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                      {tags.map((tag, index) => (
+                        <span key={`${tag}-${index}`} className={`pill ${getTagPillClass(tag)}`}>
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
             {qas.length === 0 && (
               <div className="rounded-md border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
                 当前筛选下暂无问答，点击右上角新增。
@@ -500,15 +684,17 @@ export default function App() {
           </div>
         </main>
 
-        <section className={`bg-gradient-to-br from-white to-slate-50 p-4 ${mode === "qa" ? "overflow-hidden" : "overflow-y-auto"}`}>
+        <section className={`bg-gradient-to-br from-white to-slate-50 p-4 ${mode === "qa" || mode === "project" ? "overflow-hidden" : "overflow-y-auto"}`}>
           {mode === "qa" && (
             <QAEditor
               draft={qaDraft}
               directions={directions}
               projects={projects}
+              referenceQAs={referenceQAs}
               selected={selectedQA}
               onChange={setQaDraft}
               onStatus={notify}
+              onOpenReference={openReferencedQA}
               onSave={saveQA}
               onDelete={removeQA}
               isSaving={savingMode === "qa"}
@@ -519,6 +705,7 @@ export default function App() {
               draft={projectDraft}
               selected={selectedProject}
               onChange={setProjectDraft}
+              onStatus={notify}
               onSave={saveProject}
               onDelete={removeProject}
               isSaving={savingMode === "project"}
@@ -536,8 +723,103 @@ export default function App() {
           )}
         </section>
       </div>
+      )}
       {toast && <StatusToast key={toast.id} message={toast.message} tone={toast.tone} />}
     </div>
+  );
+}
+
+function InterviewPanel(props: {
+  items: QA[];
+  currentIndex: number;
+  isAnswerVisible: boolean;
+  runMode: InterviewMode;
+  difficulty: string;
+  onToggleAnswer: () => void;
+  onPrevious: () => void;
+  onNext: () => void;
+  onExit: () => void;
+}) {
+  const { items, currentIndex, isAnswerVisible, runMode, difficulty, onToggleAnswer, onPrevious, onNext, onExit } = props;
+  const current = items[currentIndex] ?? null;
+  const answerHtml = useMemo(
+    () => marked.parse(current?.answer || "暂无答案内容", { async: false }) as string,
+    [current?.answer]
+  );
+  const tags = current ? splitTags(current.tags) : [];
+  const isFirst = currentIndex <= 0;
+  const isLast = currentIndex >= items.length - 1;
+
+  return (
+    <main className="h-[calc(100vh-64px)] overflow-y-auto bg-slate-50 p-5">
+      <div className="mx-auto flex min-h-full max-w-5xl flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <div>
+            <div className="text-sm font-semibold text-slate-950">面试模式</div>
+            <div className="text-xs text-slate-500">
+              {runMode === "sequence" ? "顺序出题" : "随机抽问"} · {difficulty || "混合难度"} · 第 {currentIndex + 1} / {items.length} 题
+            </div>
+          </div>
+          <button className="compact-button" type="button" onClick={onExit}>
+            <X className="h-4 w-4" />
+            退出
+          </button>
+        </div>
+
+        {current && (
+          <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className={`pill ${getDirectionPillClass(current.direction?.name)}`}>{current.direction?.name ?? "未分类"}</span>
+              <span className="pill pill-slate">{current.project?.name ?? "未绑定项目"}</span>
+              <span className={`pill ${getDifficultyPillClass(current.difficulty)}`}>{current.difficulty}</span>
+              {tags.map((tag, index) => (
+                <span key={`${tag}-${index}`} className={`pill ${getTagPillClass(tag)}`}>
+                  {tag}
+                </span>
+              ))}
+            </div>
+
+            <div className="mt-5 rounded-lg border border-blue-100 bg-blue-50/60 p-5">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-blue-700">题目</div>
+              <h2 className="text-xl font-semibold leading-8 text-slate-950">{current.question}</h2>
+            </div>
+
+            <div className="mt-4 min-h-0 flex-1 rounded-lg border border-slate-200 bg-slate-50">
+              {isAnswerVisible ? (
+                <div className="answer-editor-content max-h-[46vh] rounded-lg bg-white" dangerouslySetInnerHTML={{ __html: answerHtml }} />
+              ) : (
+                <div className="flex min-h-[220px] items-center justify-center p-6 text-center text-sm text-slate-500">
+                  答案已隐藏，先试着口述一遍，再查看答案。
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <button className="compact-button" type="button" onClick={onPrevious} disabled={isFirst}>
+                <ArrowLeft className="h-4 w-4" />
+                上一题
+              </button>
+              <div className="flex flex-wrap gap-2">
+                <button className="compact-button" type="button" onClick={onToggleAnswer}>
+                  {isAnswerVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {isAnswerVisible ? "隐藏答案" : "查看答案"}
+                </button>
+                <button className="toolbar-button" type="button" onClick={onNext} disabled={isLast}>
+                  下一题
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {isLast && (
+              <div className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">
+                已到本轮最后一题，可查看上一题复盘或退出面试模式。
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </main>
   );
 }
 
@@ -545,19 +827,21 @@ function QAEditor(props: {
   draft: QAPayload;
   directions: Direction[];
   projects: Project[];
+  referenceQAs: QA[];
   selected: QA | null;
   onChange: (draft: QAPayload) => void;
   onStatus: (message: string) => void;
+  onOpenReference: (id: number) => void;
   onSave: () => void;
   onDelete: () => void;
   isSaving: boolean;
 }) {
-  const { draft, directions, projects, selected, onChange, onStatus, onSave, onDelete, isSaving } = props;
+  const { draft, directions, projects, referenceQAs, selected, onChange, onStatus, onOpenReference, onSave, onDelete, isSaving } = props;
   return (
     <div className="qa-editor-card flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
       <EditorHeader title={selected ? "编辑问答" : "新增问答"} onSave={onSave} onDelete={selected ? onDelete : undefined} isSaving={isSaving} />
       <Field label="问题">
-        <input className="form-input" value={draft.question} onChange={(event) => onChange({ ...draft, question: event.target.value })} />
+        <input className="form-input" autoComplete="off" value={draft.question} onChange={(event) => onChange({ ...draft, question: event.target.value })} />
       </Field>
       <Field label="答案">
         <AnswerEditor
@@ -565,6 +849,9 @@ function QAEditor(props: {
           documentKey={selected ? `qa-${selected.id}` : "qa-new"}
           onChange={(answer) => onChange({ ...draft, answer })}
           onStatus={onStatus}
+          referenceQAs={referenceQAs}
+          currentQAId={selected?.id ?? null}
+          onOpenReference={onOpenReference}
         />
       </Field>
       <div className="grid shrink-0 grid-cols-2 gap-x-3 gap-y-2">
@@ -593,7 +880,7 @@ function QAEditor(props: {
           </select>
         </Field>
         <Field label="标签">
-          <input className="form-input" value={draft.tags} onChange={(event) => onChange({ ...draft, tags: event.target.value })} />
+          <input className="form-input" autoComplete="off" value={draft.tags} onChange={(event) => onChange({ ...draft, tags: event.target.value })} />
         </Field>
         <Field label="难度">
           <select className="form-input" value={draft.difficulty} onChange={(event) => onChange({ ...draft, difficulty: event.target.value })}>
@@ -614,35 +901,46 @@ function ProjectEditor(props: {
   draft: ProjectPayload;
   selected: Project | null;
   onChange: (draft: ProjectPayload) => void;
+  onStatus: (message: string) => void;
   onSave: () => void;
   onDelete: () => void;
   isSaving: boolean;
 }) {
-  const { draft, selected, onChange, onSave, onDelete, isSaving } = props;
+  const { draft, selected, onChange, onStatus, onSave, onDelete, isSaving } = props;
+  const [activeField, setActiveField] = useState<ProjectRichTextField>("description");
+  const activeFieldConfig = projectRichTextFields.find((field) => field.key === activeField) ?? projectRichTextFields[0];
+
   return (
-    <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
       <EditorHeader title={selected ? "编辑简历项目" : "新增简历项目"} onSave={onSave} onDelete={selected ? onDelete : undefined} isSaving={isSaving} />
       <Field label="项目名称">
-        <input className="form-input" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} />
-      </Field>
-      <Field label="项目描述">
-        <textarea className="form-textarea" value={draft.description} onChange={(event) => onChange({ ...draft, description: event.target.value })} />
+        <input className="form-input" autoComplete="off" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} />
       </Field>
       <Field label="技术栈">
-        <input className="form-input" value={draft.tech_stack} onChange={(event) => onChange({ ...draft, tech_stack: event.target.value })} />
+        <input className="form-input" autoComplete="off" value={draft.tech_stack} onChange={(event) => onChange({ ...draft, tech_stack: event.target.value })} />
       </Field>
-      <Field label="我的职责">
-        <textarea className="form-textarea" value={draft.responsibilities} onChange={(event) => onChange({ ...draft, responsibilities: event.target.value })} />
-      </Field>
-      <Field label="难点">
-        <textarea className="form-textarea" value={draft.challenges} onChange={(event) => onChange({ ...draft, challenges: event.target.value })} />
-      </Field>
-      <Field label="解决方案">
-        <textarea className="form-textarea" value={draft.solutions} onChange={(event) => onChange({ ...draft, solutions: event.target.value })} />
-      </Field>
-      <Field label="亮点">
-        <textarea className="form-textarea" value={draft.highlights} onChange={(event) => onChange({ ...draft, highlights: event.target.value })} />
-      </Field>
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {projectRichTextFields.map((field) => (
+            <button
+              key={field.key}
+              className={`project-field-tab ${activeField === field.key ? "project-field-tab-active" : ""}`}
+              type="button"
+              onClick={() => setActiveField(field.key)}
+            >
+              {field.label}
+            </button>
+          ))}
+        </div>
+        <div className="text-xs font-semibold text-slate-500">{activeFieldConfig.label}</div>
+        <RichTextEditor
+          value={draft[activeField]}
+          documentKey={selected ? `project-${selected.id}-${activeField}` : `project-new-${activeField}`}
+          onChange={(value) => onChange({ ...draft, [activeField]: value })}
+          onStatus={onStatus}
+          loadingLabel={`${activeFieldConfig.label}编辑器`}
+        />
+      </div>
     </div>
   );
 }
@@ -660,7 +958,7 @@ function DirectionEditor(props: {
     <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
       <EditorHeader title={selected ? "编辑技术方向" : "新增技术方向"} onSave={onSave} onDelete={selected ? onDelete : undefined} isSaving={isSaving} />
       <Field label="方向名称">
-        <input className="form-input" value={name} onChange={(event) => onChange(event.target.value)} />
+        <input className="form-input" autoComplete="off" value={name} onChange={(event) => onChange(event.target.value)} />
       </Field>
       <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
         可用于 SfM、SLAM、3DGS、4DGS 或你后续新增的任何技术准备方向。

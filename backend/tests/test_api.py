@@ -107,7 +107,7 @@ def test_local_kb_crud_search_filters_and_exports(tmp_path, monkeypatch):
         "direction_id": directions[1]["id"],
         "project_id": None,
         "tags": "loop closure",
-        "difficulty": "medium",
+        "difficulty": "hard",
     }
     slam_created = client.post("/api/qas", json=slam_payload).json()
 
@@ -119,6 +119,27 @@ def test_local_kb_crud_search_filters_and_exports(tmp_path, monkeypatch):
 
     project_results = client.get("/api/qas", params={"project_id": project["id"]}).json()
     assert [item["id"] for item in project_results] == [created["id"]]
+
+    difficulty_results = client.get("/api/qas", params={"difficulty": "hard"}).json()
+    assert [item["id"] for item in difficulty_results] == [slam_created["id"]]
+
+    direction_difficulty_results = client.get(
+        "/api/qas",
+        params={"direction_id": sfm_id, "difficulty": "medium"},
+    ).json()
+    assert [item["id"] for item in direction_difficulty_results] == [created["id"]]
+
+    direction_difficulty_empty_results = client.get(
+        "/api/qas",
+        params={"direction_id": sfm_id, "difficulty": "hard"},
+    ).json()
+    assert direction_difficulty_empty_results == []
+
+    tag_difficulty_results = client.get(
+        "/api/qas",
+        params={"tag": "loop", "difficulty": "hard"},
+    ).json()
+    assert [item["id"] for item in tag_difficulty_results] == [slam_created["id"]]
 
     json_export = client.get("/api/export/json")
     assert json_export.status_code == 200
@@ -133,12 +154,66 @@ def test_local_kb_crud_search_filters_and_exports(tmp_path, monkeypatch):
     assert sfm_json_export.status_code == 200
     assert [item["id"] for item in sfm_json_export.json()] == [created["id"]]
 
+    hard_json_export = client.get("/api/export/json", params={"difficulty": "hard"})
+    assert hard_json_export.status_code == 200
+    assert [item["id"] for item in hard_json_export.json()] == [slam_created["id"]]
+
     sfm_markdown_export = client.get("/api/export/markdown", params={"direction_id": sfm_id})
     assert sfm_markdown_export.status_code == 200
     assert "## What does bundle adjustment optimize in SfM?" in sfm_markdown_export.text
     assert "## How does loop closure help SLAM?" not in sfm_markdown_export.text
     assert slam_created["id"] not in [item["id"] for item in sfm_json_export.json()]
+
+    hard_markdown_export = client.get("/api/export/markdown", params={"difficulty": "hard"})
+    assert hard_markdown_export.status_code == 200
+    assert "## How does loop closure help SLAM?" in hard_markdown_export.text
+    assert "## What does bundle adjustment optimize in SfM?" not in hard_markdown_export.text
     assert Path(db_path).exists()
+
+
+def test_markdown_export_renders_qa_reference_markers(tmp_path, monkeypatch):
+    db_path = tmp_path / "test.db"
+    monkeypatch.setenv("INTERVIEW_KB_DB", str(db_path))
+
+    from backend.app.main import create_app
+
+    client = TestClient(create_app())
+
+    referenced = client.post(
+        "/api/qas",
+        json={
+            "question": "How does bundle adjustment help reconstruction?",
+            "answer": "It reduces reprojection error across related views.",
+            "direction_id": None,
+            "project_id": None,
+            "tags": "BA",
+            "difficulty": "medium",
+        },
+    ).json()
+    source = client.post(
+        "/api/qas",
+        json={
+            "question": "How should I explain SfM optimization?",
+            "answer": f"Start from camera geometry.\n\n{{{{qa:{referenced['id']}}}}}\n\n{{{{qa:9999}}}}",
+            "direction_id": None,
+            "project_id": None,
+            "tags": "SfM",
+            "difficulty": "medium",
+        },
+    ).json()
+
+    json_export = client.get("/api/export/json")
+    source_json = next(item for item in json_export.json() if item["id"] == source["id"])
+    assert f"{{{{qa:{referenced['id']}}}}}" in source_json["answer"]
+
+    markdown_export = client.get("/api/export/markdown")
+
+    assert markdown_export.status_code == 200
+    assert f"参考问答：How does bundle adjustment help reconstruction? (#{referenced['id']})" in markdown_export.text
+    assert "参考问答已删除 (#9999)" in markdown_export.text
+    assert "引用清单" in markdown_export.text
+    assert f"- #{referenced['id']} How does bundle adjustment help reconstruction?" in markdown_export.text
+    assert "- #9999 引用问答已删除" in markdown_export.text
 
 
 def test_default_paths_use_local_appdata(tmp_path, monkeypatch):

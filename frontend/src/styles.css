@@ -57,11 +57,55 @@
     @apply bg-blue-100 text-blue-700;
   }
 
+  .pill-sky {
+    @apply bg-sky-100 text-sky-700;
+  }
+
+  .pill-cyan {
+    @apply bg-cyan-100 text-cyan-700;
+  }
+
+  .pill-violet {
+    @apply bg-violet-100 text-violet-700;
+  }
+
+  .pill-amber {
+    @apply bg-amber-100 text-amber-700;
+  }
+
+  .pill-red {
+    @apply bg-red-100 text-red-700;
+  }
+
+  .pill-rose {
+    @apply bg-rose-100 text-rose-700;
+  }
+
   .pill-green {
     @apply bg-emerald-100 text-emerald-700;
   }
 
+  .pill-emerald {
+    @apply bg-emerald-100 text-emerald-700;
+  }
+
   .pill-slate {
+    @apply bg-slate-100 text-slate-600;
+  }
+
+  .pill-difficulty-easy {
+    @apply bg-emerald-100 text-emerald-700;
+  }
+
+  .pill-difficulty-medium {
+    @apply bg-amber-100 text-amber-700;
+  }
+
+  .pill-difficulty-hard {
+    @apply bg-red-100 text-red-700;
+  }
+
+  .pill-difficulty-unknown {
     @apply bg-slate-100 text-slate-600;
   }
 
@@ -78,7 +122,12 @@
   }
 
   .answer-editor-shell {
-    @apply flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-inner shadow-slate-100;
+    @apply flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-inner shadow-slate-100 transition;
+  }
+
+  .answer-editor-shell-active {
+    @apply border-blue-500;
+    box-shadow: 0 0 0 3px rgb(59 130 246 / 0.16), inset 0 1px 2px rgb(15 23 42 / 0.06);
   }
 
   .answer-editor-toolbar {
@@ -89,12 +138,57 @@
     @apply min-h-0 flex-1 overflow-hidden;
   }
 
+  .qa-reference-picker {
+    @apply shrink-0 border-b border-slate-200 bg-white px-2.5 py-2 shadow-sm;
+  }
+
+  .qa-reference-search {
+    @apply h-8 min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-900 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100;
+  }
+
+  .qa-reference-options {
+    @apply mt-2 grid max-h-48 gap-1.5 overflow-y-auto pr-1;
+  }
+
+  .qa-reference-option {
+    @apply grid gap-0.5 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-left transition hover:border-blue-300 hover:bg-blue-50;
+  }
+
+  .qa-reference-option-title {
+    @apply line-clamp-1 text-xs font-semibold text-slate-950;
+  }
+
+  .qa-reference-option-meta {
+    @apply line-clamp-1 text-[11px] font-medium text-blue-700;
+  }
+
+  .qa-reference-option-excerpt {
+    @apply line-clamp-2 text-[11px] leading-4 text-slate-500;
+  }
+
   .editor-tool-button {
-    @apply inline-flex h-7 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-wait disabled:opacity-60;
+    @apply relative inline-flex h-7 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-wait disabled:opacity-60;
+  }
+
+  .editor-tool-button:active {
+    transform: scale(0.98);
   }
 
   .editor-tool-button-active {
-    @apply border-blue-300 bg-blue-100 text-blue-700;
+    @apply border-blue-500 bg-blue-100 text-blue-700 shadow-inner;
+  }
+
+  .editor-tool-button-active::after {
+    @apply absolute bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-600;
+    content: "";
+  }
+
+  .project-field-tab {
+    @apply inline-flex h-8 items-center justify-center rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700;
+  }
+
+  .project-field-tab-active {
+    @apply border-blue-300 bg-blue-100 text-blue-700 shadow-sm shadow-blue-100;
   }
 
   .answer-editor-content {
@@ -146,7 +240,67 @@
   }
 
   .answer-editor-content img {
-    @apply my-3 max-h-80 rounded-lg border border-slate-200 object-contain shadow-sm;
+    @apply my-3 max-h-80 cursor-zoom-in rounded-lg border border-slate-200 object-contain shadow-sm transition;
+  }
+
+  .answer-editor-content img:hover {
+    @apply border-blue-300 shadow-md;
+    box-shadow: 0 0 0 3px rgb(59 130 246 / 0.12), 0 10px 22px rgb(15 23 42 / 0.14);
+    filter: brightness(1.04);
+  }
+
+  .answer-editor-content img.answer-editor-image-selected {
+    @apply border-blue-600 shadow-lg;
+    box-shadow: 0 0 0 4px rgb(59 130 246 / 0.2), 0 12px 24px rgb(15 23 42 / 0.18);
+  }
+
+  .qa-reference-card {
+    @apply my-3 cursor-pointer rounded-lg border border-blue-200 bg-blue-50/80 px-3 py-2 shadow-sm transition hover:border-blue-400 hover:bg-blue-50 hover:shadow-md;
+  }
+
+  .qa-reference-card.ProseMirror-selectednode {
+    @apply border-blue-600 bg-blue-100 shadow-md;
+    box-shadow: 0 0 0 3px rgb(59 130 246 / 0.18);
+  }
+
+  .qa-reference-card-missing {
+    @apply border-amber-200 bg-amber-50 hover:border-amber-300 hover:bg-amber-50;
+  }
+
+  .qa-reference-card-label {
+    @apply text-[11px] font-semibold uppercase tracking-wide text-blue-600;
+  }
+
+  .qa-reference-card-missing .qa-reference-card-label {
+    @apply text-amber-700;
+  }
+
+  .qa-reference-card-title {
+    @apply mt-1 line-clamp-2 text-sm font-semibold leading-5 text-slate-950;
+  }
+
+  .qa-reference-card-meta {
+    @apply mt-1 line-clamp-1 text-xs font-medium text-blue-700;
+  }
+
+  .qa-reference-card-missing .qa-reference-card-meta {
+    @apply text-amber-700;
+  }
+
+  .qa-reference-card-excerpt {
+    @apply mt-1 line-clamp-2 text-xs leading-5 text-slate-600;
+  }
+
+  .image-preview-backdrop {
+    @apply fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-6;
+  }
+
+  .image-preview-content {
+    @apply max-h-full max-w-full rounded-lg border border-white/20 bg-white object-contain shadow-2xl;
+  }
+
+  .image-preview-close {
+    @apply absolute right-5 top-5 inline-flex h-9 items-center justify-center rounded-md border border-white/20 bg-white/95 px-3 text-sm font-semibold text-slate-900 shadow-lg transition hover:bg-white;
   }
 
   .answer-editor-content blockquote {
